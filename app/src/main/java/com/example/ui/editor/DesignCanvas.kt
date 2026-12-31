@@ -158,6 +158,7 @@ import com.example.model.CompoundPathEditorHelper
 import com.example.model.CustomImageBrush
 import com.example.model.DesignDocument
 import com.example.model.DrawStrokeElement
+import com.example.model.intersectsMarqueeRect
 import com.example.model.ElementBlendMode
 import com.example.model.GradientHelper
 import com.example.model.GradientPoint
@@ -712,6 +713,8 @@ fun DesignCanvasWorkspace(
               var resizeStartUnionMaxX = 0f
               var resizeStartUnionMaxY = 0f
               var rotateStartElement: CanvasElement? = null
+              var rotateStartGroup: List<CanvasElement> = emptyList()
+              var rotateStartGroupCenterArt = Offset.Zero
               var rotateStartAngleRad = 0f
               var activeDraftNodeIdx = -1
               var activeVectorElementId: String? = null
@@ -1406,72 +1409,91 @@ fun DesignCanvasWorkspace(
                         matchedDirect = true
                       }
                     } else {
-                      val uMinX = selectedListDown.minOf { it.x }
-                      val uMinY = selectedListDown.minOf { it.y }
-                      val uMaxX = selectedListDown.maxOf { it.x + it.width }
-                      val uMaxY = selectedListDown.maxOf { it.y + it.height }
-                      val matchedHandle =
-                        hitTestBoxResizeHandle(
-                          cx = (uMinX + uMaxX) / 2f,
-                          cy = (uMinY + uMaxY) / 2f,
-                          width = (uMaxX - uMinX).coerceAtLeast(1f),
-                          height = (uMaxY - uMinY).coerceAtLeast(1f),
-                          rotationDeg = 0f,
-                          tapViewport = downPos,
-                          artboardLeft = artLeft,
-                          artboardTop = artTop,
-                          scale = scale,
-                          radiusPx = handleHitRadiusPx,
-                        )
-                      if (matchedHandle != null) {
-                        gestureKind = WorkspaceGestureKind.RESIZE_HANDLE
-                        activeResizeHandle = matchedHandle
-                        resizeStartElement = null
-                        resizeStartGroup = selectedListDown.filter { !it.isLocked }
-                        resizeStartUnionMinX = uMinX
-                        resizeStartUnionMinY = uMinY
-                        resizeStartUnionMaxX = uMaxX
-                        resizeStartUnionMaxY = uMaxY
-                        matchedDirect = true
+                      val uBounds = com.example.model.unionWorldBounds(selectedListDown)
+                      if (uBounds != null) {
+                        val uMinX = uBounds.left
+                        val uMinY = uBounds.top
+                        val uMaxX = uBounds.right
+                        val uMaxY = uBounds.bottom
+                        val matchedHandle =
+                          hitTestBoxResizeHandle(
+                            cx = uBounds.centerX,
+                            cy = uBounds.centerY,
+                            width = uBounds.width.coerceAtLeast(1f),
+                            height = uBounds.height.coerceAtLeast(1f),
+                            rotationDeg = 0f,
+                            tapViewport = downPos,
+                            artboardLeft = artLeft,
+                            artboardTop = artTop,
+                            scale = scale,
+                            radiusPx = handleHitRadiusPx,
+                          )
+                        if (matchedHandle != null) {
+                          gestureKind = WorkspaceGestureKind.RESIZE_HANDLE
+                          activeResizeHandle = matchedHandle
+                          resizeStartElement = null
+                          resizeStartGroup = selectedListDown.filter { !it.isLocked }
+                          resizeStartUnionMinX = uMinX
+                          resizeStartUnionMinY = uMinY
+                          resizeStartUnionMaxX = uMaxX
+                          resizeStartUnionMaxY = uMaxY
+                          matchedDirect = true
+                        }
                       }
                     }
                   }
 
-                  // Check Bottom Rotate + Move Knobs
+                  // Check Bottom Rotate + Move Knobs (both single & multi-selection)
                   if (!matchedDirect && selectedListDown.isNotEmpty() && !selectedListDown.all { it.isLocked }) {
-                    val uMinX = selectedListDown.minOf { artLeft + it.x * scale }
-                    val uMaxX = selectedListDown.maxOf { artLeft + (it.x + it.width) * scale }
-                    val uMaxY = selectedListDown.maxOf { artTop + (it.y + it.height) * scale }
-                    val knobCenterY =
-                      (uMaxY + with(density) { 29.dp.toPx() }).coerceAtMost(
-                        latestViewportH - with(density) { 28.dp.toPx() }
-                      )
-                    val groupCenterX = ((uMinX + uMaxX) / 2f).coerceIn(
-                      with(density) { 54.dp.toPx() },
-                      (latestViewportW - with(density) { 54.dp.toPx() }).coerceAtLeast(60f),
-                    )
-                    val offsetHalf = with(density) { 23.dp.toPx() }
-                    val rotateCenter =
-                      if (selectedListDown.size == 1) Offset(groupCenterX - offsetHalf, knobCenterY)
-                      else null
-                    val moveCenter =
-                      if (selectedListDown.size == 1) Offset(groupCenterX + offsetHalf, knobCenterY)
-                      else Offset(groupCenterX, knobCenterY)
-
-                    if (rotateCenter != null && (downPos - rotateCenter).getDistance() <= knobHitRadiusPx) {
-                      val sel = selectedListDown.first()
-                      val elCenterScreen =
-                        Offset(
-                          artLeft + (sel.x + sel.width / 2f) * scale,
-                          artTop + (sel.y + sel.height / 2f) * scale,
+                    val uBounds = com.example.model.unionWorldBounds(selectedListDown)
+                    if (uBounds != null) {
+                      val uMinX = artLeft + uBounds.left * scale
+                      val uMaxX = artLeft + uBounds.right * scale
+                      val uMaxY = artTop + uBounds.bottom * scale
+                      val knobCenterY =
+                        (uMaxY + with(density) { 29.dp.toPx() }).coerceAtMost(
+                          latestViewportH - with(density) { 28.dp.toPx() }
                         )
-                      gestureKind = WorkspaceGestureKind.ROTATE_KNOB
-                      rotateStartElement = sel
-                      rotateStartAngleRad = atan2(downPos.y - elCenterScreen.y, downPos.x - elCenterScreen.x)
-                      matchedDirect = true
-                    } else if ((downPos - moveCenter).getDistance() <= knobHitRadiusPx) {
-                      gestureKind = WorkspaceGestureKind.MOVE_KNOB
-                      matchedDirect = true
+                      val groupCenterX = ((uMinX + uMaxX) / 2f).coerceIn(
+                        with(density) { 54.dp.toPx() },
+                        (latestViewportW - with(density) { 54.dp.toPx() }).coerceAtLeast(60f),
+                      )
+                      val offsetHalf = with(density) { 23.dp.toPx() }
+                      val rotateCenter = Offset(groupCenterX - offsetHalf, knobCenterY)
+                      val moveCenter = Offset(groupCenterX + offsetHalf, knobCenterY)
+
+                      if ((downPos - rotateCenter).getDistance() <= knobHitRadiusPx) {
+                        if (selectedListDown.size == 1) {
+                          val sel = selectedListDown.first()
+                          val elCenterScreen =
+                            Offset(
+                              artLeft + (sel.x + sel.width / 2f) * scale,
+                              artTop + (sel.y + sel.height / 2f) * scale,
+                            )
+                          gestureKind = WorkspaceGestureKind.ROTATE_KNOB
+                          rotateStartElement = sel
+                          rotateStartGroup = emptyList()
+                          rotateStartAngleRad = atan2(downPos.y - elCenterScreen.y, downPos.x - elCenterScreen.x)
+                          matchedDirect = true
+                        } else {
+                          val unlockedGroup = selectedListDown.filter { !it.isLocked }
+                          val gBounds = com.example.model.unionWorldBounds(unlockedGroup) ?: uBounds
+                          val gCenterScreen =
+                            Offset(
+                              artLeft + gBounds.centerX * scale,
+                              artTop + gBounds.centerY * scale,
+                            )
+                          gestureKind = WorkspaceGestureKind.ROTATE_KNOB
+                          rotateStartElement = null
+                          rotateStartGroup = unlockedGroup
+                          rotateStartGroupCenterArt = Offset(gBounds.centerX, gBounds.centerY)
+                          rotateStartAngleRad = atan2(downPos.y - gCenterScreen.y, downPos.x - gCenterScreen.x)
+                          matchedDirect = true
+                        }
+                      } else if ((downPos - moveCenter).getDistance() <= knobHitRadiusPx) {
+                        gestureKind = WorkspaceGestureKind.MOVE_KNOB
+                        matchedDirect = true
+                      }
                     }
                   }
 
@@ -1539,6 +1561,7 @@ fun DesignCanvasWorkspace(
                   resizeStartElement = null
                   resizeStartGroup = emptyList()
                   rotateStartElement = null
+                  rotateStartGroup = emptyList()
 
                   val zoomChange = event.calculateZoom()
                   val panChange = event.calculatePan()
@@ -1983,14 +2006,32 @@ fun DesignCanvasWorkspace(
                         val updates =
                           startGroup.associate { orig ->
                             orig.id to { current: CanvasElement ->
-                              val nextW = (orig.width * sxFactor).coerceAtLeast(2f)
-                              val nextH = (orig.height * syFactor).coerceAtLeast(2f)
-                              val nextX = newUMinX + (orig.x - resizeStartUnionMinX) * sxFactor
-                              val nextY = newUMinY + (orig.y - resizeStartUnionMinY) * syFactor
+                              val origCx = orig.x + orig.width * 0.5f
+                              val origCy = orig.y + orig.height * 0.5f
+                              val nextCx = newUMinX + (origCx - resizeStartUnionMinX) * sxFactor
+                              val nextCy = newUMinY + (origCy - resizeStartUnionMinY) * syFactor
+                              val nextW: Float
+                              val nextH: Float
+                              if (isCornerHandle) {
+                                nextW = (orig.width * sxFactor).coerceAtLeast(2f)
+                                nextH =
+                                  if (orig.isStraightLineElement()) orig.height
+                                  else (orig.height * syFactor).coerceAtLeast(2f)
+                              } else {
+                                val rad = Math.toRadians(orig.rotationDeg.toDouble())
+                                val absCos = abs(cos(rad)).toFloat()
+                                val absSin = abs(sin(rad)).toFloat()
+                                val localSx = sxFactor * absCos + syFactor * absSin
+                                val localSy = sxFactor * absSin + syFactor * absCos
+                                nextW = (orig.width * localSx).coerceAtLeast(2f)
+                                nextH =
+                                  if (orig.isStraightLineElement()) orig.height
+                                  else (orig.height * localSy).coerceAtLeast(2f)
+                              }
                               val resized =
                                 current.withBounds(
-                                  x = nextX,
-                                  y = nextY,
+                                  x = nextCx - nextW * 0.5f,
+                                  y = nextCy - nextH * 0.5f,
                                   width = nextW,
                                   height = nextH,
                                 )
@@ -2323,6 +2364,7 @@ fun DesignCanvasWorkspace(
                     }
                     WorkspaceGestureKind.ROTATE_KNOB -> {
                       val startEl = rotateStartElement
+                      val startGroup = rotateStartGroup
                       if (startEl != null && totalMoved > touchSlopPx * 0.45f && delta != Offset.Zero) {
                         if (!gestureBegan) {
                           onBeginGesture()
@@ -2343,6 +2385,49 @@ fun DesignCanvasWorkspace(
                             ?.let { if (it == 360f) 0f else it } ?: raw
                         rotatingAngleBadge = snapped.roundToInt()
                         onUpdateElementLive(startEl.id) { it.withBounds(rotationDeg = snapped) }
+                        primary.consume()
+                      } else if (startGroup.isNotEmpty() && totalMoved > touchSlopPx * 0.45f && delta != Offset.Zero) {
+                        if (!gestureBegan) {
+                          onBeginGesture()
+                          gestureBegan = true
+                          isCanvasInteracting = true
+                        }
+                        val gCenterArt = rotateStartGroupCenterArt
+                        val gCenterScreen =
+                          Offset(
+                            curArtLeft + gCenterArt.x * curScale,
+                            curArtTop + gCenterArt.y * curScale,
+                          )
+                        val curAngleRad = atan2(primary.position.y - gCenterScreen.y, primary.position.x - gCenterScreen.x)
+                        val rawDeltaDeg = Math.toDegrees((curAngleRad - rotateStartAngleRad).toDouble()).toFloat()
+                        val normDelta = ((rawDeltaDeg % 360f) + 360f) % 360f
+                        val snappedDelta =
+                          listOf(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f, 360f)
+                            .firstOrNull { abs(normDelta - it) < 4f }
+                            ?.let { if (it == 360f) 0f else it } ?: normDelta
+                        val displayAngle = if (snappedDelta > 180f) snappedDelta - 360f else snappedDelta
+                        rotatingAngleBadge = displayAngle.roundToInt()
+                        val rad = Math.toRadians(snappedDelta.toDouble())
+                        val cosD = cos(rad).toFloat()
+                        val sinD = sin(rad).toFloat()
+                        val updates =
+                          startGroup.associate { orig ->
+                            val ocx = orig.x + orig.width * 0.5f
+                            val ocy = orig.y + orig.height * 0.5f
+                            val dx = ocx - gCenterArt.x
+                            val dy = ocy - gCenterArt.y
+                            val ncx = gCenterArt.x + dx * cosD - dy * sinD
+                            val ncy = gCenterArt.y + dx * sinD + dy * cosD
+                            val nextRot = ((orig.rotationDeg + snappedDelta) % 360f + 360f) % 360f
+                            orig.id to { current: CanvasElement ->
+                              current.withBounds(
+                                x = ncx - orig.width * 0.5f,
+                                y = ncy - orig.height * 0.5f,
+                                rotationDeg = nextRot,
+                              )
+                            }
+                          }
+                        onUpdateElementsLive(updates)
                         primary.consume()
                       }
                     }
@@ -2571,10 +2656,7 @@ fun DesignCanvasWorkspace(
                         .filter { el ->
                           el.isVisible &&
                             !el.isLocked &&
-                            el.x + el.width >= artMinX &&
-                            el.x <= artMaxX &&
-                            el.y + el.height >= artMinY &&
-                            el.y <= artMaxY
+                            el.intersectsMarqueeRect(artMinX, artMinY, artMaxX, artMaxY, extraPad = 2f / curScale)
                         }
                         .map { it.id }
                         .toSet()
@@ -2635,8 +2717,7 @@ fun DesignCanvasWorkspace(
                         val otherPath =
                           latestElements.asReversed().firstOrNull { el ->
                             el is VectorPathElement && !el.isLocked && el.isVisible &&
-                              el.x + el.width >= artMinX && el.x <= artMaxX &&
-                              el.y + el.height >= artMinY && el.y <= artMaxY
+                              el.intersectsMarqueeRect(artMinX, artMinY, artMaxX, artMaxY, extraPad = 2f / curScale)
                           } as? VectorPathElement
                         if (otherPath != null) {
                           val otherHits = matchingNodesIn(otherPath)
@@ -2658,8 +2739,7 @@ fun DesignCanvasWorkspace(
                       val matchedEls =
                         latestElements.filter { el ->
                           el.isVisible && !el.isLocked &&
-                            el.x + el.width >= artMinX && el.x <= artMaxX &&
-                            el.y + el.height >= artMinY && el.y <= artMaxY
+                            el.intersectsMarqueeRect(artMinX, artMinY, artMaxX, artMaxY, extraPad = 2f / curScale)
                         }
                       val singlePath = matchedEls.singleOrNull() as? VectorPathElement
                       if (singlePath != null) {
@@ -3482,10 +3562,22 @@ fun DesignCanvasWorkspace(
           }
         }
 
-        val unionMinX = selectedList.minOf { artboardLeftPx + (it.x * effectiveScale).roundToInt() }.toFloat()
-        val unionMinY = selectedList.minOf { artboardTopPx + (it.y * effectiveScale).roundToInt() }.toFloat()
-        val unionMaxX = selectedList.maxOf { artboardLeftPx + ((it.x + it.width) * effectiveScale).roundToInt() }.toFloat()
-        val unionMaxY = selectedList.maxOf { artboardTopPx + ((it.y + it.height) * effectiveScale).roundToInt() }.toFloat()
+        val visualUnionBounds =
+          if (isMultiSelection) {
+            com.example.model.unionWorldBounds(selectedList)
+          } else null
+        val unionMinX =
+          if (visualUnionBounds != null) artboardLeftPx + visualUnionBounds.left * effectiveScale
+          else selectedList.minOf { artboardLeftPx + (it.x * effectiveScale).roundToInt() }.toFloat()
+        val unionMinY =
+          if (visualUnionBounds != null) artboardTopPx + visualUnionBounds.top * effectiveScale
+          else selectedList.minOf { artboardTopPx + (it.y * effectiveScale).roundToInt() }.toFloat()
+        val unionMaxX =
+          if (visualUnionBounds != null) artboardLeftPx + visualUnionBounds.right * effectiveScale
+          else selectedList.maxOf { artboardLeftPx + ((it.x + it.width) * effectiveScale).roundToInt() }.toFloat()
+        val unionMaxY =
+          if (visualUnionBounds != null) artboardTopPx + visualUnionBounds.bottom * effectiveScale
+          else selectedList.maxOf { artboardTopPx + ((it.y + it.height) * effectiveScale).roundToInt() }.toFloat()
         val unionW = (unionMaxX - unionMinX).coerceAtLeast(1f)
         val unionH = (unionMaxY - unionMinY).coerceAtLeast(1f)
 
@@ -3587,10 +3679,10 @@ fun DesignCanvasWorkspace(
             if (selectedVectorNodeIndices.isNotEmpty()) selectedVectorNodeIndices
             else setOfNotNull(selectedVectorNodeIndex)
           Canvas(modifier = Modifier.fillMaxSize()) {
-            val hRad = 5.dp.toPx()
-            val aRad = 6.dp.toPx()
-            val strokePx = 1.5.dp.toPx()
-            val nodeStrokePx = 2.dp.toPx()
+            val hRad = 3.5.dp.toPx()
+            val aRad = 4.dp.toPx()
+            val strokePx = 1.2.dp.toPx()
+            val nodeStrokePx = 1.5.dp.toPx()
 
             // Crisp outline overlay for every contour (including inner holes of A, B, D, O, etc.)
             if (isCompound || editableContours.size > 1) {
@@ -3626,7 +3718,7 @@ fun DesignCanvasWorkspace(
               for (node in contour.nodes) {
                 val isNodeSel = gIdx in activeSelSet
                 val aPos = pathPointToScreen(primarySel, node.xFraction, node.yFraction, artboardLeft, artboardTop, effectiveScale)
-                if (isNodeSel || abs(node.handleInDx) > 0.002f || abs(node.handleInDy) > 0.002f) {
+                if (isNodeSel) {
                   if (abs(node.handleInDx) > 0.002f || abs(node.handleInDy) > 0.002f) {
                     val inPos = pathPointToScreen(
                       primarySel,
@@ -3640,8 +3732,6 @@ fun DesignCanvasWorkspace(
                     drawCircle(Color.White, hRad, inPos)
                     drawCircle(ElectricIndigo, hRad, inPos, style = Stroke(nodeStrokePx))
                   }
-                }
-                if (isNodeSel || abs(node.handleOutDx) > 0.002f || abs(node.handleOutDy) > 0.002f) {
                   if (abs(node.handleOutDx) > 0.002f || abs(node.handleOutDy) > 0.002f) {
                     val outPos = pathPointToScreen(
                       primarySel,
@@ -3685,32 +3775,30 @@ fun DesignCanvasWorkspace(
           val offsetHalf = with(density) { 22.dp.toPx() }
           val knobSizePx = with(density) { 32.dp.toPx() }
 
-          if (selectedList.size == 1) {
-            val rx = groupCenterX - offsetHalf - knobSizePx / 2f
-            val ry = knobCenterY - knobSizePx / 2f
-            Surface(
-              modifier = Modifier.offset { IntOffset(rx.roundToInt(), ry.roundToInt()) }.size(32.dp),
-              shape = CircleShape,
-              color = Color.White,
-              shadowElevation = 3.dp,
+          val rx = groupCenterX - offsetHalf - knobSizePx / 2f
+          val ry = knobCenterY - knobSizePx / 2f
+          Surface(
+            modifier = Modifier.offset { IntOffset(rx.roundToInt(), ry.roundToInt()) }.size(32.dp),
+            shape = CircleShape,
+            color = Color.White,
+            shadowElevation = 3.dp,
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxSize()
+                  .border(1.dp, studioPalette.homeCardBorder, CircleShape),
+              contentAlignment = Alignment.Center,
             ) {
-              Box(
-                modifier =
-                  Modifier.fillMaxSize()
-                    .border(1.dp, studioPalette.homeCardBorder, CircleShape),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.RotateRight,
-                  contentDescription = "Rotate element",
-                  tint = studioPalette.textPrimary,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
+              Icon(
+                imageVector = Icons.Rounded.RotateRight,
+                contentDescription = if (selectedList.size > 1) "Rotate selected elements" else "Rotate element",
+                tint = studioPalette.textPrimary,
+                modifier = Modifier.size(16.dp),
+              )
             }
           }
 
-          val mx = (if (selectedList.size == 1) groupCenterX + offsetHalf else groupCenterX) - knobSizePx / 2f
+          val mx = groupCenterX + offsetHalf - knobSizePx / 2f
           val my = knobCenterY - knobSizePx / 2f
           Surface(
             modifier = Modifier.offset { IntOffset(mx.roundToInt(), my.roundToInt()) }.size(32.dp),
@@ -3863,9 +3951,16 @@ fun DesignCanvasWorkspace(
       activeToolMode != StudioToolMode.CURVATURE &&
       activeToolMode != StudioToolMode.PENCIL
     ) {
-      val unionMinX = selectedListOverlay.minOf { artboardLeftPx + (it.x * effectiveScale).roundToInt() }.toFloat()
-      val unionMinY = selectedListOverlay.minOf { artboardTopPx + (it.y * effectiveScale).roundToInt() }.toFloat()
-      val unionMaxX = selectedListOverlay.maxOf { artboardLeftPx + ((it.x + it.width) * effectiveScale).roundToInt() }.toFloat()
+      val overlayVisualBounds = com.example.model.unionWorldBounds(selectedListOverlay)
+      val unionMinX =
+        if (overlayVisualBounds != null) artboardLeftPx + overlayVisualBounds.left * effectiveScale
+        else selectedListOverlay.minOf { artboardLeftPx + (it.x * effectiveScale).roundToInt() }.toFloat()
+      val unionMinY =
+        if (overlayVisualBounds != null) artboardTopPx + overlayVisualBounds.top * effectiveScale
+        else selectedListOverlay.minOf { artboardTopPx + (it.y * effectiveScale).roundToInt() }.toFloat()
+      val unionMaxX =
+        if (overlayVisualBounds != null) artboardLeftPx + overlayVisualBounds.right * effectiveScale
+        else selectedListOverlay.maxOf { artboardLeftPx + ((it.x + it.width) * effectiveScale).roundToInt() }.toFloat()
 
       val edgePadPx = with(density) { 10.dp.toPx() }
       val allLockedOverlay = selectedListOverlay.all { it.isLocked }

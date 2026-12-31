@@ -7331,40 +7331,37 @@ class EditorViewModel(
         val artW = doc.widthPx.toFloat()
         val artH = doc.heightPx.toFloat()
 
+        // Multi-selection aligns to the FIRST / leader selected object (or group) in place.
+        // Single-object (or single-group) selection aligns flush to the artboard edges/corners.
+        val alignToLeader = units.size > 1
+        val refBounds =
+          if (alignToLeader) {
+            val effectiveById = effectiveElements.associateBy { it.id }
+            val leaderEl = rawIds.firstNotNullOfOrNull { effectiveById[it] } ?: effectiveElements.first()
+            val leaderUnitKey =
+              if (!leaderEl.groupId.isNullOrBlank()) "G:${leaderEl.groupId}" else "E:${leaderEl.id}"
+            val leaderMembers = units[leaderUnitKey] ?: listOf(leaderEl)
+            com.example.model.unionWorldBounds(leaderMembers)
+          } else {
+            com.example.model.WorldBounds(left = 0f, top = 0f, right = artW, bottom = artH)
+          } ?: return@updateActivePage p
+
         units.values.forEach { members ->
-          var uMinX = Float.POSITIVE_INFINITY
-          var uMinY = Float.POSITIVE_INFINITY
-          var uMaxX = Float.NEGATIVE_INFINITY
-          var uMaxY = Float.NEGATIVE_INFINITY
-          members.forEach { el ->
-            val cx = el.x + el.width * 0.5f
-            val cy = el.y + el.height * 0.5f
-            val hw = el.width * 0.5f
-            val hh = el.height * 0.5f
-            val rad = Math.toRadians(el.rotationDeg.toDouble())
-            val absCos = abs(cos(rad)).toFloat()
-            val absSin = abs(kotlin.math.sin(rad)).toFloat()
-            val rhw = hw * absCos + hh * absSin
-            val rhh = hw * absSin + hh * absCos
-            uMinX = min(uMinX, cx - rhw)
-            uMinY = min(uMinY, cy - rhh)
-            uMaxX = max(uMaxX, cx + rhw)
-            uMaxY = max(uMaxY, cy + rhh)
-          }
+          val uBounds = com.example.model.unionWorldBounds(members) ?: return@forEach
           val dx =
             when (action) {
-              AlignmentAction.LEFT -> -uMinX
-              AlignmentAction.CENTER_H -> (artW - (uMaxX - uMinX)) * 0.5f - uMinX
-              AlignmentAction.RIGHT -> artW - uMaxX
+              AlignmentAction.LEFT -> refBounds.left - uBounds.left
+              AlignmentAction.CENTER_H -> refBounds.centerX - uBounds.centerX
+              AlignmentAction.RIGHT -> refBounds.right - uBounds.right
               AlignmentAction.TOP,
               AlignmentAction.MIDDLE_V,
               AlignmentAction.BOTTOM -> 0f
             }
           val dy =
             when (action) {
-              AlignmentAction.TOP -> -uMinY
-              AlignmentAction.MIDDLE_V -> (artH - (uMaxY - uMinY)) * 0.5f - uMinY
-              AlignmentAction.BOTTOM -> artH - uMaxY
+              AlignmentAction.TOP -> refBounds.top - uBounds.top
+              AlignmentAction.MIDDLE_V -> refBounds.centerY - uBounds.centerY
+              AlignmentAction.BOTTOM -> refBounds.bottom - uBounds.bottom
               AlignmentAction.LEFT,
               AlignmentAction.CENTER_H,
               AlignmentAction.RIGHT -> 0f
